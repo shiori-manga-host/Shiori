@@ -1,0 +1,37 @@
+name: VPS build check
+
+on:
+  push:
+    branches: [deploy/vps]
+  pull_request:
+    branches: [deploy/vps]
+
+jobs:
+  node-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Check JavaScript syntax
+        run: npm run typecheck
+      - name: Build Docker image
+        run: docker build -t manga-host:ci .
+      - name: Verify schema and start server
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/manga-host-data"
+          DATABASE_PATH="$RUNNER_TEMP/manga-host-data/test.sqlite" PORT=3017 ADMIN_TOKEN=ci-test-token npm start > "$RUNNER_TEMP/manga-host.log" 2>&1 &
+          APP_PID=$!
+          trap 'kill "$APP_PID" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:3017/healthz | grep -q '"database":"ok"'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/manga-host.log"
+          exit 1
