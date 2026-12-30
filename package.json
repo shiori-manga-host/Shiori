@@ -1,0 +1,14 @@
+{
+  "name": "manga-host",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "typecheck": "node --check worker.js && node --check server.js && node --check lib/sqlite-d1.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.6.2"
+  }
+}
