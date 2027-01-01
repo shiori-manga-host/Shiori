@@ -718,6 +718,7 @@ async function handleAdmin(request, env, url) {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Source image import failed.";
       const safeMessage = message.replace(/https?:\/\/[^\s"'<>]*imgdb\.xyz[^\s"'<>]*/gi, "[upstream storage]").replace(/imgdb\.xyz/gi, "upstream storage");
+      await writeAppLog(env,{level:"error",method,path,statusCode:502,message:"Image URL import failed: "+safeMessage,details:{assetKey,assetKind,sourceHost:parsed.hostname,stack:error instanceof Error?String(error.stack||"").slice(0,5000):""}});
       await env.DB.prepare(
         "UPDATE storage_uploads SET upload_state = CASE WHEN storage_file_id IS NULL THEN 'failed' ELSE upload_state END, last_error = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE asset_key = ? AND storage_provider = 'imgdb'"
       ).bind(safeMessage.slice(0,1000),assetKey).run();
@@ -1143,7 +1144,7 @@ export default {
     const statusCode=response.status;
     let message=statusCode>=500?"Request failed":statusCode>=400?"Request returned client error":"Request completed";
     if(statusCode>=400&&url.pathname.startsWith("/api/")){try{const p=await response.clone().json();message=p?.error?.message||p?.message||message;}catch{}}
-    await writeAppLog(env,{level:statusCode>=500?"error":statusCode>=400?"warn":"info",method:request.method,path:url.pathname,statusCode,durationMs:Date.now()-started,message});
+    if(url.pathname!=="/api/admin/logs") await writeAppLog(env,{level:statusCode>=500?"error":statusCode>=400?"warn":"info",method:request.method,path:url.pathname,statusCode,durationMs:Date.now()-started,message});
     return response;
   }
 };
