@@ -70,6 +70,10 @@ const server = http.createServer(async (incoming, outgoing) => {
     const status = error.statusCode || 500;
     if (!outgoing.headersSent) sendJson(outgoing, status, { success: false, error: { message: status === 500 ? "Internal server error." : error.message } });
     else outgoing.destroy(error);
+    try {
+      database.prepare("INSERT INTO app_logs (level,method,path,status_code,duration_ms,message,details_json) VALUES (?,?,?,?,?,?,?)")
+        .run("error",incoming.method||null,new URL(incoming.url||"/","http://localhost").pathname,status,0,error.message||"HTTP server request failed",JSON.stringify({stack:String(error.stack||"").slice(0,5000)}));
+    } catch (logError) { console.error("Failed to persist HTTP server log:",logError); }
     if (status === 500) console.error("Request failed:", error);
   }
 });
