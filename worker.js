@@ -102,16 +102,11 @@ function mangahostProxyEndpoint(env, path) {
 }
 
 async function fetchSourceImage(sourceUrl, env) {
-  validateSourceImageUrl(sourceUrl);
-  if (!env.MANGA_HOST_SOURCE_KEY) throw new Error("Mangahost-Proxy source bridge is not configured.");
-  const response = await fetch(mangahostProxyEndpoint(env, "/bridge/source-image"), {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-manga-host-source-key": env.MANGA_HOST_SOURCE_KEY
-    },
-    body: JSON.stringify({ url: sourceUrl }),
-    redirect: "manual",
+  const source = validateSourceImageUrl(sourceUrl);
+  const response = await fetch(source.href, {
+    method: "GET",
+    headers: { "accept": "image/avif,image/webp,image/png,image/jpeg" },
+    redirect: "follow",
     signal: AbortSignal.timeout(30000)
   });
   if (!response.ok) {
@@ -143,7 +138,7 @@ async function fetchSourceImage(sourceUrl, env) {
       chunks.push(value);
     }
   } finally { reader.releaseLock(); }
-  if (!total) throw new Error("Source bridge returned an empty image.");
+  if (!total) throw new Error("Source server returned an empty image.");
   const bytes = new Uint8Array(total); let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk,offset); offset += chunk.byteLength; }
   const mimeType = sniffImageType(bytes);
@@ -200,11 +195,10 @@ async function imgdbReadback(env, publicUrl, expectedHash, expectedReceipt = nul
   if (url.protocol !== "https:" || url.hostname !== "imgdb.xyz" || url.port || url.username || url.password || url.search || url.hash || !/^[A-Za-z0-9_-]{1,160}$/.test(imageId)) throw new Error("ImgDB returned an unsafe public URL.");
   if (!env.IMGDB_API_KEY) throw new Error("ImgDB is not configured. Add the IMGDB_API_KEY Worker secret first.");
 
-  const bridgeUrl = mangahostProxyEndpoint(env, "/bridge/imgdb/" + encodeURIComponent(imageId));
-  const response = await fetch(bridgeUrl, {
+  const response = await fetch(url.href, {
     method: "GET",
     headers: {
-      "x-imgdb-api-key": env.IMGDB_API_KEY,
+      "authorization": "Bearer " + env.IMGDB_API_KEY,
       "accept": "image/*"
     },
     redirect: "manual",
@@ -212,11 +206,11 @@ async function imgdbReadback(env, publicUrl, expectedHash, expectedReceipt = nul
   });
   if (!response.ok) {
     const detail = (await response.clone().text()).slice(0, 240).replace(/[\\r\\n\\t]+/g, " ");
-    throw new Error("ImgDB Railway bridge returned HTTP " + response.status + (detail ? ": " + detail : "."));
+    throw new Error("Direct ImgDB readback returned HTTP " + response.status + (detail ? ": " + detail : "."));
   }
-  if (response.status >= 300 && response.status < 400) throw new Error("ImgDB Railway bridge unexpectedly returned a redirect.");
+  if (response.status >= 300 && response.status < 400) throw new Error("Direct ImgDB readback unexpectedly returned a redirect.");
   const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-  if (!IMGDB_ALLOWED_TYPES.has(type)) throw new Error("ImgDB Railway bridge returned an unsupported image type.");
+  if (!IMGDB_ALLOWED_TYPES.has(type)) throw new Error("Direct ImgDB readback returned an unsupported image type.");
   const lengthHeader = response.headers.get("content-length");
   if (lengthHeader !== null) { const length = Number(lengthHeader); if (!Number.isSafeInteger(length) || length < 1 || length > IMGDB_MAX_IMAGE_BYTES) throw new Error("ImgDB readback exceeded the image size limit."); }
   const reader = response.body?.getReader();
