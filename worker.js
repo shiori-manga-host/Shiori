@@ -58,7 +58,7 @@ async function batchStatus(env, id) {
 }
 
 
-const IMGDB_MAX_IMAGE_BYTES = 10_000_000;
+const IMGDB_MAX_IMAGE_BYTES = 7_000_000;
 const IMGDB_ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/avif"]);
 
 
@@ -120,7 +120,7 @@ async function fetchSourceImage(sourceUrl, env) {
     const length = Number(lengthHeader);
     if (!Number.isSafeInteger(length) || length < 1 || length > IMGDB_MAX_IMAGE_BYTES) {
       await response.body?.cancel();
-      throw new Error("Source image exceeds the 10 MB per-image limit.");
+      throw new Error("Source image exceeds the 7 MB per-image limit.");
     }
   }
   const reader = response.body?.getReader();
@@ -133,7 +133,7 @@ async function fetchSourceImage(sourceUrl, env) {
       total += value.byteLength;
       if (total > IMGDB_MAX_IMAGE_BYTES) {
         await reader.cancel();
-        throw new Error("Source image exceeds the 10 MB per-image limit.");
+        throw new Error("Source image exceeds the 7 MB per-image limit.");
       }
       chunks.push(value);
     }
@@ -235,7 +235,7 @@ async function uploadImgdbBytes(env, { assetKey, assetKind, bytes, mimeType, pro
   if (!["other", "chapter_page", "poster", "banner"].includes(assetKind)) throw new Error("Unsupported image asset type.");
   if (!IMGDB_ALLOWED_TYPES.has(mimeType)) throw new Error("Only JPEG, PNG, WebP and AVIF images are supported.");
   if (!(bytes instanceof Uint8Array) || bytes.byteLength < 1 || bytes.byteLength > IMGDB_MAX_IMAGE_BYTES) {
-    throw new Error("Image must be between 1 byte and 10 MB.");
+    throw new Error("Image must be between 1 byte and 7 MB.");
   }
 
   const checksum = await sha256Hex(bytes);
@@ -735,10 +735,10 @@ async function handleAdmin(request, env, url) {
   if (method === "POST" && path === "/api/admin/storage/test-upload") {
     if (!env.IMGDB_API_KEY) return fail("ImgDB is not configured. Add the IMGDB_API_KEY Worker secret first.", 503);
     const length = Number(request.headers.get("content-length") || 0);
-    if (length > IMGDB_MAX_IMAGE_BYTES) return fail("Test image must be 10 MB or smaller.");
+    if (length > IMGDB_MAX_IMAGE_BYTES) return fail("Test image must be 7 MB or smaller.");
     const mimeType = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     const bytes = new Uint8Array(await request.arrayBuffer());
-    if (bytes.byteLength > IMGDB_MAX_IMAGE_BYTES) return fail("Test image must be 10 MB or smaller.");
+    if (bytes.byteLength > IMGDB_MAX_IMAGE_BYTES) return fail("Test image must be 7 MB or smaller.");
     const assetKey = String(request.headers.get("x-asset-key") || "").trim();
     try {
       const result = await uploadImgdbBytes(env, { assetKey, assetKind: "other", bytes, mimeType, proxyBaseUrl: url.origin });
