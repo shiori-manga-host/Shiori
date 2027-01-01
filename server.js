@@ -17,6 +17,26 @@ database.pragma("journal_mode = WAL");
 database.pragma("foreign_keys = ON");
 database.pragma("busy_timeout = 5000");
 database.pragma("synchronous = NORMAL");
+
+const originalConsole = {
+  log: console.log.bind(console),
+  info: console.info.bind(console),
+  warn: console.warn.bind(console),
+  error: console.error.bind(console)
+};
+for (const level of ["log", "info", "warn", "error"]) {
+  console[level] = (...args) => {
+    originalConsole[level](...args);
+    try {
+      const message = args.map(value => value instanceof Error ? (value.stack || value.message) : typeof value === "string" ? value : JSON.stringify(value)).join(" ")
+        .replace(/Bearer\\s+[^\\s]+/gi, "Bearer [redacted]")
+        .replace(/(api[_-]?key|secret|password)(\\s*[:=]\\s*)[^\\s,]+/gi, "$1$2[redacted]")
+        .slice(0, 2000);
+      database.prepare("INSERT INTO app_logs (level,message,details_json) VALUES (?,?,?)")
+        .run(level === "error" ? "error" : level === "warn" ? "warn" : "info", message, "{}");
+    } catch {}
+  };
+}
 database.exec(fs.readFileSync(path.join(root, "migrations/0001_initial.sql"), "utf8"));
 
 const env = {
