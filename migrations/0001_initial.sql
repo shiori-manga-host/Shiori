@@ -333,3 +333,19 @@ CREATE INDEX IF NOT EXISTS idx_storage_uploads_state ON storage_uploads(upload_s
 CREATE INDEX IF NOT EXISTS idx_volumes_manga_order ON volumes(manga_id,sort_order);
 
 PRAGMA user_version = 1;
+
+
+-- Persistent application observability logs.
+CREATE TABLE IF NOT EXISTS app_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  level TEXT NOT NULL DEFAULT 'info' CHECK(level IN ('info','warn','error')),
+  method TEXT,
+  path TEXT,
+  status_code INTEGER,
+  duration_ms INTEGER,
+  message TEXT NOT NULL,
+  details_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_app_logs_created ON app_logs(id DESC);
+CREATE INDEX IF NOT EXISTS idx_app_logs_level ON app_logs(level,id DESC);
