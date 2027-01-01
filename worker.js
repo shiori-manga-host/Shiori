@@ -1119,6 +1119,9 @@ async function routeRequest(request,env,url) {
       catch { return fail("Image storage is temporarily unavailable.", 502); }
     }
 
+    if (url.pathname === "/logs" || url.pathname === "/logs/") {
+      return new Response(LOGS_HTML, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+    }
     if (url.pathname === "/" || url.pathname === "/index.html") {
       return new Response(DASHBOARD_HTML, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
     }
