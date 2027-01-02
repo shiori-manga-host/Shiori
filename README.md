@@ -4,7 +4,7 @@ Private manga catalogue and ImgDB ingestion dashboard.
 
 ## Coolify deployment
 
-1. Create an application from this GitHub repository and select branch `deploy/vps`.
+1. Create an application from this GitHub repository and select branch `main`.
 2. Use the repository Dockerfile.
 3. Expose container port `3000`.
 4. Attach a persistent volume mounted at `/data`. It must survive container replacement and redeployment.
