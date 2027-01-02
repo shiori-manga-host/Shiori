@@ -381,130 +381,28 @@ async function processBulkChapterPages(env, batchId, proxyBaseUrl) {
 
   if (!prepared.length) return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0});
 
-  const typeCode = {"image/jpeg":1,"image/png":2,"image/webp":3,"image/avif":4};
-  const uploadable = [];
-  let plannedBytes = 0;
-  for (const item of prepared) {
-    const nameLength = new TextEncoder().encode(item.name).byteLength;
-    const itemBytes = 1 + 4 + nameLength + 4 + item.bytes.byteLength;
-    if (plannedBytes + itemBytes > IMGDB_BULK_MAX_BYTES) {
-      await env.DB.prepare("UPDATE storage_uploads SET upload_state='queued',last_error=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(item.storageId).run();
-      await env.DB.prepare("UPDATE source_chapter_pages SET validation_state='pending',last_checked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(item.page.id).run();
-      continue;
-    }
-    uploadable.push(item);
-    plannedBytes += itemBytes;
-  }
-  if (!uploadable.length) return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0});
-  const parts = [];
-  let bodyBytes = 0;
-  for (const item of uploadable) {
-    const code = typeCode[item.mimeType];
-    if (!code) {
-      await failPage(item.page,"Unsupported image MIME type returned by source bridge.");
-      continue;
-    }
-    const nameBytes = new TextEncoder().encode(item.name);
-    const header = new ArrayBuffer(1+4+nameBytes.byteLength+4);
-    const view = new DataView(header);
-    view.setUint8(0,code);
-    view.setUint32(1,nameBytes.byteLength,true);
-    new Uint8Array(header,5,nameBytes.byteLength).set(nameBytes);
-    view.setUint32(5+nameBytes.byteLength,item.bytes.byteLength,true);
-    parts.push(header,item.bytes);
-    bodyBytes += header.byteLength+item.bytes.byteLength;
-    item.bulkIndex = parts.length/2-1;
-  }
-  const ready = prepared.filter(item=>Number.isInteger(item.bulkIndex));
-  if (!ready.length) return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0});
-  if (bodyBytes > IMGDB_BULK_MAX_BYTES) {
-    for (const item of ready) await failPage(item.page,"This group of up to 50 images exceeds ImgDB's 95 MB bulk request limit. Reduce the image sizes before retrying.");
-    return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0});
-  }
-
-  let response;
-  try {
-    response = await fetch("https://imgdb.xyz/i/bulk",{
-      method:"POST",
-      headers:{"authorization":"Bearer "+env.IMGDB_API_KEY,"content-type":"application/x-bulk-raw","accept":"application/json"},
-      body:new Blob(parts),
-      signal:AbortSignal.timeout(90000)
-    });
-  } catch (error) {
-    const message = "Bulk upload connection failed; response may be unknown. Check ImgDB before retrying to avoid duplicate uploads. " + (error instanceof Error?error.message:"Network error.");
-    for (const item of ready) {
-      await env.DB.prepare("UPDATE storage_uploads SET upload_state=CASE WHEN storage_file_id IS NULL THEN 'failed' ELSE 'uploaded' END,last_error=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(message.slice(0,900),item.storageId).run();
-      await failPage(item.page,message,"bulk_response_unknown");
-    }
-    return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0,unknown:true});
-  }
-
-  const raw = await response.text();
-  let payload;
-  try { payload=JSON.parse(raw); } catch { payload={error:raw.slice(0,500)}; }
-  if (!response.ok) {
-    const message = "ImgDB bulk upload failed (HTTP "+response.status+"): "+String(payload.error||"Unknown ImgDB error").slice(0,300);
-    for (const item of ready) {
-      await env.DB.prepare("UPDATE storage_uploads SET upload_state=CASE WHEN storage_file_id IS NULL THEN 'failed' ELSE 'uploaded' END,last_error=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(message.slice(0,900),item.storageId).run();
-      await failPage(item.page,message,"bulk_upload_failed");
-    }
-    return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0,retryAfter:response.headers.get("retry-after")||null});
-  }
-
-  const results = Array.isArray(payload.results)?payload.results:[];
-  const resultByName = new Map(results.filter(item=>item&&typeof item.name==="string").map(item=>[item.name,item]));
-  const verifyQueue = [];
-  for (const item of ready) {
-    const result = resultByName.get(item.name);
-    if (!result || Number(result.index)!==item.bulkIndex || result.name!==item.name) {
-      const message = "ImgDB bulk response did not contain the matching page name and index.";
-      await env.DB.prepare("UPDATE storage_uploads SET upload_state='failed',last_error=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(message,item.storageId).run();
-      await failPage(item.page,message,"bulk_mapping_failed");
-      continue;
-    }
-    if (result.ok !== true) {
-      const message = "ImgDB rejected this image (HTTP "+Number(result.status||0)+"): "+String(result.error||"Upload failed.").slice(0,300);
-      await env.DB.prepare("UPDATE storage_uploads SET upload_state='failed',last_error=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(message,item.storageId).run();
-      await failPage(item.page,message,"bulk_item_failed");
-      continue;
-    }
-    const fileId=String(result.id||"");
-    let returned;
-    try { returned=new URL(String(result.url||"")); } catch {}
-    if (!validImgdbFileId(fileId)||!returned||returned.protocol!=="https:"||returned.hostname!=="imgdb.xyz"||returned.port||returned.username||returned.password||returned.search||returned.hash||returned.pathname!=="/i/"+fileId) {
-      const message="ImgDB returned an invalid image identifier or URL for this page.";
-      await env.DB.prepare("UPDATE storage_uploads SET upload_state='failed',last_error=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(message,item.storageId).run();
-      await failPage(item.page,message,"bulk_receipt_invalid");
-      continue;
-    }
-    const contentType=String(result.contentType||item.mimeType).split(";")[0].trim().toLowerCase();
-    const size=Number(result.size);
-    if (!IMGDB_ALLOWED_TYPES.has(contentType)||!Number.isSafeInteger(size)||size<1||size>IMGDB_MAX_IMAGE_BYTES) {
-      const message="ImgDB returned an invalid content type or size for this page.";
-      await env.DB.prepare("UPDATE storage_uploads SET storage_file_id=?,upload_state='uploaded',last_error=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(fileId,message,item.storageId).run();
-      await failPage(item.page,message,"bulk_receipt_invalid");
-      continue;
-    }
-    const relativePath=imgdbProxyPath("chapter_page",fileId);
-    const receipt={id:fileId,contentType,size,sourceContentType:item.mimeType,sourceSize:item.bytes.byteLength,sourceChecksumSha256:item.checksum};
-    await env.DB.prepare("UPDATE storage_uploads SET storage_file_id=?,public_url=?,mime_type=?,byte_size=?,source_checksum_sha256=?,upload_state='uploaded',uploaded_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),receipt_json=?,last_error=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),source_chapter_page_id=? WHERE id=?").bind(fileId,relativePath,item.mimeType,item.bytes.byteLength,item.checksum,JSON.stringify(receipt),item.page.id,item.storageId).run();
-    verifyQueue.push({...item,fileId,relativePath,receipt});
-    uploadedCount++;
-  }
-
-  for (let i=0;i<verifyQueue.length;i+=4) {
-    await Promise.all(verifyQueue.slice(i,i+4).map(async item=>{
+  // Use the already-tested single-image endpoint instead of the custom raw-bulk
+  // protocol. ImgDB's /i endpoint returns a receipt per image, which lets us
+  // persist the file ID and verify readback independently without losing the
+  // whole batch when one bulk request fails.
+  for (let i=0;i<prepared.length;i+=4) {
+    await Promise.all(prepared.slice(i,i+4).map(async item=>{
       try {
-        const check=await imgdbReadback(env,imgdbOriginUrl(item.fileId),item.checksum,item.receipt);
-        const verificationMode=check.transformed?"imgdb-receipt-matched-transformed":"sha256-exact";
-        const verifiedReceipt={...item.receipt,verificationMode,storedChecksumSha256:check.checksum,storedByteSize:check.byteSize};
-        await env.DB.prepare("UPDATE storage_uploads SET upload_state='verified',receipt_json=?,verified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),last_error=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(JSON.stringify(verifiedReceipt),item.storageId).run();
-        await env.DB.prepare("UPDATE source_chapter_pages SET validation_state='valid',http_status=200,mime_type=?,byte_size=?,checksum_sha256=?,last_checked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),error_code=NULL,error_message=NULL WHERE id=?").bind(check.mimeType,check.byteSize,check.checksum,item.page.id).run();
+        const result=await uploadImgdbBytes(env,{
+          assetKey:item.assetKey,
+          assetKind:"chapter_page",
+          bytes:item.bytes,
+          mimeType:item.mimeType,
+          proxyBaseUrl
+        });
+        await env.DB.prepare(
+          "UPDATE source_chapter_pages SET validation_state='valid',http_status=200,mime_type=?,byte_size=?,checksum_sha256=?,last_checked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),error_code=NULL,error_message=NULL WHERE id=?"
+        ).bind(result.mimeType,result.byteSize,result.checksum,item.page.id).run();
+        uploadedCount++;
         verifiedCount++;
       } catch(error) {
-        const message=error instanceof Error?error.message:"ImgDB readback verification failed.";
-        await env.DB.prepare("UPDATE storage_uploads SET upload_state='uploaded',last_error=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(message.slice(0,900),item.storageId).run();
-        await failPage(item.page,message,"readback_failed");
+        const message=error instanceof Error?error.message:"ImgDB upload or readback verification failed.";
+        await failPage(item.page,message,"single_upload_failed");
       }
     }));
   }
