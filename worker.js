@@ -299,7 +299,7 @@ async function uploadImgdbBytes(env, { assetKey, assetKind, bytes, mimeType, pro
 async function processBulkChapterPages(env, batchId, proxyBaseUrl) {
   await env.DB.prepare("UPDATE source_chapter_pages SET validation_state='pending' WHERE validation_state='checking' AND (last_checked_at IS NULL OR last_checked_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-15 minutes')) AND source_chapter_id IN (SELECT id FROM source_chapters WHERE batch_id=?)").bind(batchId).run();
   const claimedResult = await env.DB.prepare(
-    "UPDATE source_chapter_pages SET validation_state='checking',last_checked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id IN (SELECT p.id FROM source_chapter_pages p JOIN source_chapters c ON c.id=p.source_chapter_id WHERE c.batch_id=? AND p.validation_state='pending' ORDER BY c.id,p.page_index LIMIT ${IMGDB_BULK_MAX_FILES}) AND validation_state='pending' RETURNING id,image_url,page_index"
+    "UPDATE source_chapter_pages SET validation_state='checking',last_checked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id IN (SELECT p.id FROM source_chapter_pages p JOIN source_chapters c ON c.id=p.source_chapter_id WHERE c.batch_id=? AND p.validation_state='pending' ORDER BY c.id,p.page_index LIMIT " + IMGDB_BULK_MAX_FILES + ") AND validation_state='pending' RETURNING id,image_url,page_index"
   ).bind(batchId).all();
   const claimed = claimedResult.results || [];
   if (!claimed.length) {
