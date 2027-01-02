@@ -5,6 +5,7 @@ import { openDb, transaction } from "./db.js";
 import { assignPositions } from "./order.js";
 
 const BANNED = /atsu\.moe|mangadot|pstatic\.net|webtoons?\.com\/.*\.(jpe?g|png|webp)|uploads\.mangadex\.org\/covers/i;
+const CHAPTER_PAGE_BANNED = /atsu\.moe|uploads\.mangadex\.org\/covers/i;
 const ID_COLUMNS = ["mal_id", "anilist_id", "mangadex_id", "kitsu_id", "comick_id", "mangabaka_id", "mangadot_id",
   "aniworks_id", "mangaupdates_id", "anime_planet_id", "shikimori_id", "ann_id", "anidb_id"];
 const list = value => String(value || "").split(",").map(x => x.trim()).filter(Boolean);
@@ -66,14 +67,14 @@ function saveRow(q, row) {
     let pages = Array.isArray(pageValues) ? pageValues : [];
     if (typeof pageValues === "string") {
       try { const parsed = JSON.parse(pageValues); pages = Array.isArray(parsed) ? parsed : []; }
-      catch { pages = pageValues.split(/[|\\r\\n]+/).map(url => url.trim()).filter(Boolean); }
+      catch { pages = pageValues.split(/[|\r\n]+/).map(url => url.trim()).filter(Boolean); }
     }
     const normalized = pages.map((item, index) => {
       const url = typeof item === "string" ? item : item && typeof item === "object"
         ? (item.image_url || item.url || item.src || item.original_url) : null;
       const n = item && typeof item === "object" ? Number(item.page_index ?? item.page ?? item.index ?? index) : index;
       return { index: Number.isInteger(n) && n >= 0 ? n : index, url };
-    }).filter(p => typeof p.url === "string" && /^https:\\/\\//i.test(p.url) && !BANNED.test(p.url))
+    }).filter(p => typeof p.url === "string" && /^https:\/\//i.test(p.url) && !CHAPTER_PAGE_BANNED.test(p.url))
       .sort((a, b) => a.index - b.index);
     for (const page of normalized) q.chapterPages.run(id, c.source, c.chapter_id, page.index, page.url);
   }
