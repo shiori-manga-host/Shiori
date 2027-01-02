@@ -356,9 +356,23 @@ async function processBulkChapterPages(env, batchId, proxyBaseUrl) {
   if (!prepared.length) return {success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0};
 
   const typeCode = {"image/jpeg":1,"image/png":2,"image/webp":3,"image/avif":4};
+  const uploadable = [];
+  let plannedBytes = 0;
+  for (const item of prepared) {
+    const nameLength = new TextEncoder().encode(item.name).byteLength;
+    const itemBytes = 1 + 4 + nameLength + 4 + item.bytes.byteLength;
+    if (plannedBytes + itemBytes > IMGDB_BULK_MAX_BYTES) {
+      await env.DB.prepare("UPDATE storage_uploads SET upload_state='queued',last_error=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(item.storageId).run();
+      await env.DB.prepare("UPDATE source_chapter_pages SET validation_state='pending',last_checked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(item.page.id).run();
+      continue;
+    }
+    uploadable.push(item);
+    plannedBytes += itemBytes;
+  }
+  if (!uploadable.length) return {success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0};
   const parts = [];
   let bodyBytes = 0;
-  for (const item of prepared) {
+  for (const item of uploadable) {
     const code = typeCode[item.mimeType];
     if (!code) {
       await failPage(item.page,"Unsupported image MIME type returned by source bridge.");
