@@ -30,12 +30,13 @@ Object.assign(process.env, { MANGADEX_API: origin, IMGDB_URL: origin, IMGDB_API_
 
 const { openDb } = await import("../src/db.js");
 const { importCsv } = await import("../src/import.js");
-const { verifyBatch, uploadOne } = await import("../src/worker.js");
+const { verifyBatch, uploadOne, uploadChapterPage } = await import("../src/worker.js");
 const { createHandler } = await import("../src/api.js");
 const { serve } = await import("../src/media.js");
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "m-"));
 const chapters = [[wrong, "5"], [good, "3"]].map(([id, n]) => ({ source: "mangadex", chapter_id: id, chapter_number: n, language: "en" }));
+chapters.push({ source: "mirror", chapter_id: "mirror-1", chapter_number: "4", language: "en", image_urls: [`${origin}/page.png`] });
 const cell = v => `"${String(v).replaceAll('"', '""')}"`;
 const head = ["manga_id", "title", "mangadex_id", "poster_url", "banner_url", "chapters_json", "review_reason"];
 fs.writeFileSync(path.join(dir, "a.csv"), [head, ["m1", "Test Manga", manga, `${origin}/p.png`, "https://atsu.moe/b.jpg", JSON.stringify(chapters), ""],
@@ -46,14 +47,19 @@ assert.deepEqual(await importCsv(db, path.join(dir, "a.csv")), { imported: 1, sk
 assert.equal(db.prepare("SELECT COUNT(*) n FROM image").get().n, 1, "banned banner must not be queued");
 assert.equal(await verifyBatch(db), 2);
 await uploadOne(db, db.prepare("SELECT * FROM image").get());
+await uploadChapterPage(db, db.prepare("SELECT * FROM chapter_page").get());
 await importCsv(db, path.join(dir, "a.csv")); // rerun keeps finished work
 
 const server = serve(createHandler(db, path.join(dir, "import")), 0);
 await new Promise(r => server.once("listening", r));
 const api = `http://127.0.0.1:${server.address().port}`;
 const { manga: m } = await (await fetch(`${api}/api/manga/test-manga`, { headers: { host: "x", "x-forwarded-proto": "https" } })).json();
-assert.equal(m.chapters.length, 1, "chapter belonging to another manga must be hidden");
+assert.equal(m.chapters.length, 2, "wrong MangaDex chapter must be hidden; other source remains");
 assert.equal(m.chapters[0].number, "3");
+assert.equal(m.chapters[1].number, "4");
+const mirrorPages = await (await fetch(`${api}/chapter-source/mirror/mirror-1`)).json();
+assert.equal(mirrorPages.pages.length, 1);
+assert.equal((await fetch(mirrorPages.pages[0])).headers.get("content-type"), "image/png");
 assert.match(m.poster, /\/poster\/0-abc$/);
 assert.equal((await fetch(`${api}/poster/0-abc`)).status, 200);
 const pages = (await (await fetch(`${api}/chapter/${good}`)).json()).pages;
