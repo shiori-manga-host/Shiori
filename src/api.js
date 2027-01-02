@@ -19,9 +19,13 @@ export function createHandler(db, importDir) {
     for (const r of rows) {
       let last = out.at(-1);
       if (last?.position !== r.position) out.push(last = { position: r.position, number: r.number || null, volume: r.volume || null, releases: [] });
+      const storedPages = db.prepare("SELECT COUNT(*) n FROM chapter_page WHERE manga_id=? AND source=? AND chapter_id=?")
+        .get(mangaId, r.source, r.chapter_id).n;
       last.releases.push({ source: r.source, chapterId: r.chapter_id, language: r.language || null, title: r.title,
         group: r.group_name, publishedAt: r.published_at, sourceUrl: r.source_url, verified: r.state === "ok",
-        pageCount: r.pages, pagesUrl: r.state === "ok" && r.pages ? `${base}/chapter/${r.chapter_id}` : null });
+        pageCount: storedPages || (r.source === "mangadex" && r.state === "ok" ? r.pages : 0),
+        pagesUrl: storedPages ? `${base}/chapter-source/${encodeURIComponent(r.source)}/${encodeURIComponent(r.chapter_id)}`
+          : r.source === "mangadex" && r.state === "ok" && r.pages ? `${base}/chapter/${r.chapter_id}` : null });
     }
     // Whole chapter numbers absent between the first and last one, so gaps are never silent.
     const have = new Set(out.filter(c => /^\d+(\.\d+)?$/.test(c.number)).map(c => Math.floor(Number(c.number))));
@@ -54,6 +58,18 @@ export function createHandler(db, importDir) {
       const items = db.prepare(`SELECT * FROM manga ${clause} ORDER BY rank IS NULL, rank, id LIMIT ? OFFSET ?`)
         .all(...params, limit, (page - 1) * limit);
       send(res, 200, { success: true, page, limit, total, items: items.map(m => summary(base, m)) });
+      return true;
+    }
+
+    const sourceChapter = url.pathname.match(/^\\/chapter-source\\/([^/]+)\\/([^/]+)$/);
+    if (sourceChapter) {
+      let source, chapterId;
+      try { source = decodeURIComponent(sourceChapter[1]); chapterId = decodeURIComponent(sourceChapter[2]); }
+      catch { send(res, 400, { success: false, error: "Invalid chapter key." }); return true; }
+      const rows = db.prepare("SELECT page_index,imgdb_id FROM chapter_page WHERE source=? AND chapter_id=? AND imgdb_id IS NOT NULL ORDER BY page_index")
+        .all(source, chapterId);
+      if (!rows.length) { send(res, 404, { success: false, error: "No uploaded pages for this chapter." }); return true; }
+      send(res, 200, { success: true, source, chapterId, pages: rows.map(r => `${base}/stored-page/${r.imgdb_id}`) });
       return true;
     }
 
@@ -92,6 +108,8 @@ export function createHandler(db, importDir) {
         manga: db.prepare("SELECT COUNT(*) n FROM manga").get().n,
         files: db.prepare("SELECT * FROM imported_file").all(),
         chapters: db.prepare("SELECT source, state, COUNT(*) n FROM chapter GROUP BY source, state").all(),
+        chapterPages: db.prepare(`SELECT source, CASE WHEN imgdb_id IS NOT NULL THEN 'done' WHEN attempts >= 5 THEN 'failed'
+          ELSE 'waiting' END state, COUNT(*) n FROM chapter_page GROUP BY source, state`).all(),
         images: db.prepare(`SELECT kind, CASE WHEN imgdb_id IS NOT NULL THEN 'done' WHEN attempts >= 5 THEN 'failed'
           ELSE 'waiting' END state, COUNT(*) n FROM image GROUP BY 1, 2`).all(),
         recentErrors: db.prepare("SELECT manga_id, kind, error FROM image WHERE error IS NOT NULL LIMIT 10").all() });
