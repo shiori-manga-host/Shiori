@@ -20,6 +20,9 @@ That's all. About a minute later it starts:
 1. Loads titles and chapters into the database.
 2. Asks MangaDex which manga each chapter belongs to. Wrong ones are hidden.
 3. Copies posters and banners to ImgDB, most popular first.
+4. Copies chapter pages supplied in each chapter's `image_urls`, `page_urls`, `pages`, or `images` array to ImgDB for every source. Page order is preserved and uploads resume after restarts.
+
+The worker queues direct image URLs from CSV records. A `chapter_url` by itself is not crawled to discover pages; each source needs a suitable page-list adapter. Only submit images you have permission to store.
 
 Restarts are safe: it carries on where it stopped.
 
@@ -35,8 +38,9 @@ Try about 20 titles in the app before you announce it.
 - `GET /api/manga/:slug?lang=en` : details, plus chapters in reading order.
   `releases` are the different uploads of one chapter. Use one with a `pagesUrl`.
   `missingChapters` lists gaps, so show them instead of jumping from 3 to 5.
-- `GET /chapter/:chapterId` : list of page image URLs (always fresh)
-- `GET /chapter/:chapterId/:page`, `/poster/:id`, `/banner/:id` : images
+- `GET /chapter/:chapterId` : MangaDex page list (legacy proxy)
+- `GET /chapter-source/:source/:chapterId` : uploaded page list for any catalogue source
+- `GET /stored-page/:imgdbId`, `/poster/:id`, `/banner/:id` : images
 
 ## Separate media domain
 
@@ -46,7 +50,4 @@ to that domain. No domain is stored in the database or the code.
 
 ## Chapter pages
 
-Pages are not copied to ImgDB. The proxy fetches them from MangaDex when someone reads.
-MangaDex's terms require crediting MangaDex and the scanlation group (`group` in the API),
-no ads or paid access, and they only allow lawful services. Make sure you have the right
-to show what you publish. Chapters from other sources are listed without pages.
+Supplied chapter image URLs are stored for all catalogue sources and copied to ImgDB by the background worker. MangaDex chapters without supplied image URLs continue to use the existing MangaDex proxy. The worker checks image MIME type and enforces a 7 MB per-image limit. Set `CHAPTER_PAGES_PER_SECOND` to tune upload speed (default 2).
