@@ -13,6 +13,18 @@ Private manga catalogue and ImgDB ingestion dashboard.
 
 The database is created automatically at `/data/manga-host.sqlite` on first startup. Do not mount a volume over `/app`.
 
+### Public API and media gateway
+
+The app domain is the single public base URL for manga data and stored media:
+
+- `GET /api/manga/:slug`: manga metadata, artwork, external IDs, chapters and page URLs.
+- `GET /poster/:id`: verified poster image.
+- `GET /banner/:id`: verified banner image.
+- `GET /chapter/:id`: verified chapter page image.
+- `GET /other/:id`: other stored image.
+
+Public image URLs returned by the API use the current app request origin (or `PUBLIC_URL` when configured). ImgDB credentials remain server-side; no separate Mangahost-Proxy or media-base environment variable is required.
+
 ### Environment
 
 Required:
