@@ -28,6 +28,9 @@ await new Promise(r => fake.listen(0, r));
 origin = `http://127.0.0.1:${fake.address().port}`;
 Object.assign(process.env, { MANGADEX_API: origin, IMGDB_URL: origin, IMGDB_API_KEY: "test", ALLOW_HTTP_SOURCES: "1" });
 
+const { startDiscordBot } = await import("../src/discord.js");
+assert.equal(typeof startDiscordBot, "function", "Discord bot module should load without starting when credentials are absent");
+
 const { openDb } = await import("../src/db.js");
 const { importCsv } = await import("../src/import.js");
 const { verifyBatch, uploadOne } = await import("../src/worker.js");
