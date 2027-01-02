@@ -90,7 +90,11 @@ export async function importCsv(db, file, log = console.log) {
   try {
     for await (const row of parser) {
       if (!row.manga_id || !row.title) throw new Error("Not a catalogue CSV: manga_id/title missing.");
-      if (row.review_reason || row.mangadex_mapping_flag) { skipped++; continue; }
+      if (row.review_reason || row.mangadex_mapping_flag) {
+        skipped++;
+        if (skipped % 100 === 0) saveProgress();
+        continue;
+      }
       batch.push(row);
       if (batch.length >= 100) {
         await flush();
