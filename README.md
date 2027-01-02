@@ -8,18 +8,12 @@ A backend that imports your catalogue CSV by itself. No web page has to stay ope
 2. In Coolify: Dockerfile build, port 3000, persistent volume mounted at `/data`.
    The old app's database is not reused; this one is `/data/manga.sqlite`.
 3. Set `ADMIN_TOKEN` and `IMGDB_API_KEY` (see `.env.example`).
-4. To enable the Discord maintenance bot, set `DISCORD_BOT_TOKEN` and `DISCORD_CLIENT_ID`.
-   Invite the bot to your server with the `bot` and `applications.commands` scopes.
-   It runs inside the same Shiori process and uses the existing database connection; no
-   extra service, database volume, channel ID, or role ID is needed.
-5. Ask the ImgDB admin what your storage quota is.
-6. Copy `manga_PASSED.csv` into the volume's `import` folder:
+4. Ask the ImgDB admin what your storage quota is.
+5. Upload from your own computer (needs Python, no VPS access):
 
-       scp manga_PASSED.csv root@YOUR_VPS_IP:/tmp/
-       ssh root@YOUR_VPS_IP
-       docker cp /tmp/manga_PASSED.csv CONTAINER_NAME:/data/import/
+       python upload.py https://your-api YOUR_ADMIN_TOKEN test_20.csv
 
-   (`docker ps` shows the container name.)
+   Check the results, then run it again with `manga_PASSED.csv`.
 
 That's all. About a minute later it starts:
 
@@ -29,17 +23,7 @@ That's all. About a minute later it starts:
 
 Restarts are safe: it carries on where it stopped.
 
-Check progress with the Discord bot:
-
-- `/status` — catalogue totals and worker states
-- `/import` — current CSV progress and recent completed files
-- `/images` — ImgDB migration totals
-- `/chapters` — chapter verification totals
-- `/errors` — recent import and worker errors
-
-The CSV progress percentage is based on bytes read from the active file.
-
-The HTTP status endpoint is also available:
+Check progress:
 
     curl -H "Authorization: Bearer YOUR_ADMIN_TOKEN" https://your-api/admin/status
 

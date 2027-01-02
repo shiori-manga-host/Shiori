@@ -28,9 +28,6 @@ await new Promise(r => fake.listen(0, r));
 origin = `http://127.0.0.1:${fake.address().port}`;
 Object.assign(process.env, { MANGADEX_API: origin, IMGDB_URL: origin, IMGDB_API_KEY: "test", ALLOW_HTTP_SOURCES: "1" });
 
-const { startDiscordBot } = await import("../src/discord.js");
-assert.equal(typeof startDiscordBot, "function", "Discord bot module should load without starting when credentials are absent");
-
 const { openDb } = await import("../src/db.js");
 const { importCsv } = await import("../src/import.js");
 const { verifyBatch, uploadOne } = await import("../src/worker.js");
@@ -46,17 +43,12 @@ fs.writeFileSync(path.join(dir, "a.csv"), [head, ["m1", "Test Manga", manga, `${
 
 const db = openDb(path.join(dir, "db.sqlite"));
 assert.deepEqual(await importCsv(db, path.join(dir, "a.csv")), { imported: 1, skipped: 1 });
-const progress = db.prepare("SELECT * FROM import_progress WHERE id=1").get();
-assert.equal(progress.status, "complete", "CSV progress should be persisted");
-assert.equal(progress.imported, 1);
-assert.equal(progress.skipped, 1);
-assert.equal(progress.total_bytes, fs.statSync(path.join(dir, "a.csv")).size);
 assert.equal(db.prepare("SELECT COUNT(*) n FROM image").get().n, 1, "banned banner must not be queued");
 assert.equal(await verifyBatch(db), 2);
 await uploadOne(db, db.prepare("SELECT * FROM image").get());
 await importCsv(db, path.join(dir, "a.csv")); // rerun keeps finished work
 
-const server = serve(createHandler(db), 0);
+const server = serve(createHandler(db, path.join(dir, "import")), 0);
 await new Promise(r => server.once("listening", r));
 const api = `http://127.0.0.1:${server.address().port}`;
 const { manga: m } = await (await fetch(`${api}/api/manga/test-manga`, { headers: { host: "x", "x-forwarded-proto": "https" } })).json();
@@ -67,5 +59,13 @@ assert.equal((await fetch(`${api}/poster/0-abc`)).status, 200);
 const pages = (await (await fetch(`${api}/chapter/${good}`)).json()).pages;
 assert.equal((await fetch(pages[0])).headers.get("content-type"), "image/png");
 assert.equal((await fetch(`${api}/admin/status`)).status, 401);
+const { gzipSync } = await import("node:zlib");
+process.env.ADMIN_TOKEN = "t";
+const up = (token, name) => fetch(`${api}/admin/import?name=${name}`, { method: "POST", body: gzipSync("manga_id,title\n"),
+  headers: { authorization: `Bearer ${token}`, "content-encoding": "gzip" } });
+assert.equal((await up("no", "x.csv")).status, 401);
+assert.equal((await up("t", "..%2Fx.csv")).status, 400);
+assert.equal((await up("t", "x.csv")).status, 201);
+assert.equal(fs.readFileSync(path.join(dir, "import", "x.csv"), "utf8"), "manga_id,title\n");
 console.log("All tests passed");
 server.close(); fake.close(); process.exit(0);

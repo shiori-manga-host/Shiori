@@ -93,7 +93,7 @@ export async function handleMedia(req, res) {
 export function serve(handler, port) {
   const server = http.createServer(async (req, res) => {
     try {
-      if (req.method !== "GET") return send(res, 405, { success: false, error: "Method not allowed." });
+      if (req.method !== "GET" && !(req.method === "POST" && req.url.startsWith("/admin/import?"))) return send(res, 405, { success: false, error: "Method not allowed." });
       if (req.url === "/healthz") return send(res, 200, { success: true });
       if (!(await handler(req, res))) send(res, 404, { success: false, error: "Not found." });
     } catch (error) {

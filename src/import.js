@@ -49,6 +49,7 @@ function saveRow(q, row) {
     volume: String(c.volume ?? ""), language: c.language || "", title: c.title || null,
     published_at: c.published_at || null, url: c.chapter_url || null,
   }));
+  // A corrected CSV replaces the chapter list: drop anything no longer in it.
   const keep = new Set(chapters.map(c => `${c.source}|${c.chapter_id}`));
   for (const old of q.chapterKeys.all(id))
     if (!keep.has(`${old.source}|${old.chapter_id}`)) q.removeChapter.run(id, old.source, old.chapter_id);
@@ -63,51 +64,25 @@ function saveRow(q, row) {
 
 export async function importCsv(db, file, log = console.log) {
   const q = statements(db);
-  const totalBytes = fs.statSync(file).size;
-  const startedAt = Date.now();
-  db.prepare(`INSERT INTO import_progress
-    (id,file,status,bytes_read,total_bytes,imported,skipped,started_at,updated_at,finished_at,error)
-    VALUES (1,?,'running',0,?,0,0,?,?,NULL,NULL)
-    ON CONFLICT(id) DO UPDATE SET file=excluded.file,status='running',bytes_read=0,total_bytes=excluded.total_bytes,
-      imported=0,skipped=0,started_at=excluded.started_at,updated_at=excluded.updated_at,finished_at=NULL,error=NULL`)
-    .run(path.basename(file), totalBytes, startedAt, startedAt);
-
-  const input = fs.createReadStream(file);
-  const parser = input.pipe(parse({ columns: true, bom: true, max_record_size: 100 * 1024 * 1024 }));
+  const parser = fs.createReadStream(file).pipe(parse({ columns: true, bom: true, max_record_size: 100 * 1024 * 1024 }));
   let batch = [], imported = 0, skipped = 0;
-  const saveProgress = (status = "running", error = null) => db.prepare(`
-    UPDATE import_progress SET status=?,bytes_read=?,imported=?,skipped=?,updated_at=?,finished_at=?,error=? WHERE id=1`)
-    .run(status, Math.min(input.bytesRead, totalBytes), imported, skipped, Date.now(),
-      status === "running" ? null : Date.now(), error);
   const flush = async () => {
     transaction(db, () => batch.forEach(row => saveRow(q, row)));
     imported += batch.length;
     batch = [];
-    saveProgress();
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve)); // let the API answer requests
   };
-
-  try {
-    for await (const row of parser) {
-      if (!row.manga_id || !row.title) throw new Error("Not a catalogue CSV: manga_id/title missing.");
-      if (row.review_reason || row.mangadex_mapping_flag) {
-        skipped++;
-        if (skipped % 100 === 0) saveProgress();
-        continue;
-      }
-      batch.push(row);
-      if (batch.length >= 100) {
-        await flush();
-        if (imported % 2000 === 0) log(`${path.basename(file)}: ${imported} imported`);
-      }
+  for await (const row of parser) {
+    if (!row.manga_id || !row.title) throw new Error("Not a catalogue CSV: manga_id/title missing.");
+    if (row.review_reason || row.mangadex_mapping_flag) { skipped++; continue; } // suspect rows never enter
+    batch.push(row);
+    if (batch.length >= 100) {
+      await flush();
+      if (imported % 2000 === 0) log(`${path.basename(file)}: ${imported} imported`);
     }
-    if (batch.length) await flush();
-    saveProgress("complete");
-    return { imported, skipped };
-  } catch (error) {
-    saveProgress("failed", String(error.message || error).slice(0, 500));
-    throw error;
   }
+  if (batch.length) await flush();
+  return { imported, skipped };
 }
 
 // Imports every new or changed CSV found in the folder. Safe to interrupt: a rerun updates in place.
@@ -117,7 +92,7 @@ export async function importFolder(db, dir, minAgeMs = 60_000) {
     const file = path.join(dir, name);
     const stat = fs.statSync(file);
     const stamp = `${stat.size}:${Math.floor(stat.mtimeMs)}`;
-    if (Date.now() - stat.mtimeMs < minAgeMs) continue;
+    if (Date.now() - stat.mtimeMs < minAgeMs) continue; // probably still uploading
     if (db.prepare("SELECT stamp FROM imported_file WHERE name = ?").get(name)?.stamp === stamp) continue;
     const result = await importCsv(db, file);
     db.prepare("INSERT OR REPLACE INTO imported_file VALUES (?,?,?,?)").run(name, stamp, result.imported, result.skipped);

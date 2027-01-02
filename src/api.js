@@ -1,7 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
 import { handleMedia, publicBase, send } from "./media.js";
 import { state } from "./worker.js";
 
-export function createHandler(db) {
+export function createHandler(db, importDir) {
   const image = db.prepare("SELECT imgdb_id FROM image WHERE manga_id=? AND kind=? AND imgdb_id IS NOT NULL");
   const art = (base, id, kind) => { const row = image.get(id, kind); return row ? `${base}/${kind}/${row.imgdb_id}` : null; };
   const summary = (base, m) => ({ id: m.id, slug: m.slug, title: m.title, type: m.type, status: m.status,
@@ -61,6 +65,23 @@ export function createHandler(db) {
       send(res, 200, { success: true, manga: { ...summary(base, m), banner: art(base, m.id, "banner"),
         authors: JSON.parse(m.authors), description: m.description, externalIds: JSON.parse(m.external_ids),
         ...chapters(base, m.id, url.searchParams.get("lang")) } });
+      return true;
+    }
+
+    // Upload a CSV (gzip allowed) without server access. The importer picks it up by itself.
+    if (req.method === "POST" && url.pathname === "/admin/import") {
+      const token = process.env.ADMIN_TOKEN;
+      if (!token || req.headers.authorization !== `Bearer ${token}`) { send(res, 401, { success: false, error: "Unauthorized." }); return true; }
+      const name = url.searchParams.get("name") || "";
+      if (!importDir || !/^[A-Za-z0-9_.-]{1,80}\.csv$/.test(name)) { send(res, 400, { success: false, error: "Bad file name." }); return true; }
+      const target = path.join(importDir, name), partial = `${target}.part`;
+      fs.mkdirSync(importDir, { recursive: true });
+      try {
+        const steps = req.headers["content-encoding"] === "gzip" ? [req, createGunzip()] : [req];
+        await pipeline(...steps, fs.createWriteStream(partial));
+        fs.renameSync(partial, target);
+      } finally { fs.rmSync(partial, { force: true }); }
+      send(res, 201, { success: true, name, bytes: fs.statSync(target).size });
       return true;
     }
 

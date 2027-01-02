@@ -25,12 +25,6 @@ export function openDb(file) {
       PRIMARY KEY (manga_id, kind));
     CREATE INDEX IF NOT EXISTS image_todo ON image(imgdb_id, attempts, next_try);
     CREATE TABLE IF NOT EXISTS imported_file (name TEXT PRIMARY KEY, stamp TEXT, imported INTEGER, skipped INTEGER);
-    CREATE TABLE IF NOT EXISTS import_progress (
-      id INTEGER PRIMARY KEY CHECK (id = 1), file TEXT, status TEXT NOT NULL DEFAULT 'idle',
-      bytes_read INTEGER NOT NULL DEFAULT 0, total_bytes INTEGER NOT NULL DEFAULT 0,
-      imported INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0,
-      started_at INTEGER, updated_at INTEGER, finished_at INTEGER, error TEXT
-    );
   `);
   return db;
 }
