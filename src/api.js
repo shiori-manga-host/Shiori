@@ -61,7 +61,7 @@ export function createHandler(db, importDir) {
       return true;
     }
 
-    const sourceChapter = url.pathname.match(/^\\/chapter-source\\/([^/]+)\\/([^/]+)$/);
+    const sourceChapter = url.pathname.match(/^\/chapter-source\/([^/]+)\/([^/]+)$/);
     if (sourceChapter) {
       let source, chapterId;
       try { source = decodeURIComponent(sourceChapter[1]); chapterId = decodeURIComponent(sourceChapter[2]); }
