@@ -19,6 +19,14 @@ export function openDb(file) {
       group_name TEXT, PRIMARY KEY (manga_id, source, chapter_id));
     CREATE INDEX IF NOT EXISTS chapter_order ON chapter(manga_id, position);
     CREATE INDEX IF NOT EXISTS chapter_todo ON chapter(state, source);
+    CREATE TABLE IF NOT EXISTS chapter_page (
+      manga_id TEXT NOT NULL, source TEXT NOT NULL, chapter_id TEXT NOT NULL, page_index INTEGER NOT NULL,
+      source_url TEXT NOT NULL, imgdb_id TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+      next_try INTEGER NOT NULL DEFAULT 0, error TEXT,
+      PRIMARY KEY (manga_id, source, chapter_id, page_index),
+      FOREIGN KEY (manga_id, source, chapter_id) REFERENCES chapter(manga_id, source, chapter_id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS chapter_page_todo ON chapter_page(imgdb_id, attempts, next_try);
     CREATE TABLE IF NOT EXISTS image (
       manga_id TEXT NOT NULL REFERENCES manga(id) ON DELETE CASCADE, kind TEXT NOT NULL, source_url TEXT NOT NULL,
       imgdb_id TEXT, attempts INTEGER NOT NULL DEFAULT 0, next_try INTEGER NOT NULL DEFAULT 0, error TEXT,
