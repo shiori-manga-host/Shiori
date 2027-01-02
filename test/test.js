@@ -43,6 +43,11 @@ fs.writeFileSync(path.join(dir, "a.csv"), [head, ["m1", "Test Manga", manga, `${
 
 const db = openDb(path.join(dir, "db.sqlite"));
 assert.deepEqual(await importCsv(db, path.join(dir, "a.csv")), { imported: 1, skipped: 1 });
+const progress = db.prepare("SELECT * FROM import_progress WHERE id=1").get();
+assert.equal(progress.status, "complete", "CSV progress should be persisted");
+assert.equal(progress.imported, 1);
+assert.equal(progress.skipped, 1);
+assert.equal(progress.total_bytes, fs.statSync(path.join(dir, "a.csv")).size);
 assert.equal(db.prepare("SELECT COUNT(*) n FROM image").get().n, 1, "banned banner must not be queued");
 assert.equal(await verifyBatch(db), 2);
 await uploadOne(db, db.prepare("SELECT * FROM image").get());
