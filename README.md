@@ -18,13 +18,10 @@ The database is created automatically at `/data/manga-host.sqlite` on first star
 Required:
 - `ADMIN_TOKEN`: long random admin dashboard token.
 - `IMGDB_API_KEY`: server-side ImgDB API key.
-- `MANGA_HOST_PROXY_BASE_URL`: HTTPS origin of Mangahost-Proxy.
-- `MANGA_HOST_SOURCE_KEY`: shared secret expected by the source-image bridge.
 
 Optional:
 - `DATABASE_PATH`: defaults to `/data/manga-host.sqlite`.
 - `PUBLIC_URL`: public HTTPS origin used behind the reverse proxy.
-- `IMGDB_PROXY_BASE_URL`: public media origin override; blank uses this app's origin.
 
 Never commit real secrets.
 
