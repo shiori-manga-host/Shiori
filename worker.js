@@ -309,9 +309,18 @@ async function processBulkChapterPages(env, batchId, proxyBaseUrl) {
 
   let verifiedCount = 0, skippedCount = 0, failedCount = 0, uploadedCount = 0;
   const prepared = [];
+  const failureReasons = new Map();
+  const report = result => {
+    if (result.failed || result.unknown) {
+      console.error("[mangahost-imgdb-bulk] " + JSON.stringify({batchId,claimed:claimed.length,prepared:prepared.length,uploaded:result.uploaded||0,verified:result.verified||0,failed:result.failed||0,skipped:result.skipped||0,unknown:Boolean(result.unknown),failureReasons:[...failureReasons.entries()].map(([key,count])=>({reason:key,count})).slice(0,8)}));
+    }
+    return result;
+  };
   const failPage = async (page, message, code = "upload_failed") => {
     const safe = String(message || "Image processing failed.").slice(0,900);
     await env.DB.prepare("UPDATE source_chapter_pages SET validation_state='pending',error_code=?,error_message=?,last_checked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(code,safe,page.id).run();
+    const reason = code + ": " + safe;
+    failureReasons.set(reason,(failureReasons.get(reason)||0)+1);
     failedCount++;
   };
 
@@ -353,7 +362,7 @@ async function processBulkChapterPages(env, batchId, proxyBaseUrl) {
   // Keep source fetching bounded so one bulk batch does not overwhelm the source bridge.
   for (let i=0;i<claimed.length;i+=5) await Promise.all(claimed.slice(i,i+5).map(processOne));
 
-  if (!prepared.length) return {success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0};
+  if (!prepared.length) return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0});
 
   const typeCode = {"image/jpeg":1,"image/png":2,"image/webp":3,"image/avif":4};
   const uploadable = [];
@@ -369,7 +378,7 @@ async function processBulkChapterPages(env, batchId, proxyBaseUrl) {
     uploadable.push(item);
     plannedBytes += itemBytes;
   }
-  if (!uploadable.length) return {success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0};
+  if (!uploadable.length) return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0});
   const parts = [];
   let bodyBytes = 0;
   for (const item of uploadable) {
@@ -390,10 +399,10 @@ async function processBulkChapterPages(env, batchId, proxyBaseUrl) {
     item.bulkIndex = parts.length/2-1;
   }
   const ready = prepared.filter(item=>Number.isInteger(item.bulkIndex));
-  if (!ready.length) return {success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0};
+  if (!ready.length) return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0});
   if (bodyBytes > IMGDB_BULK_MAX_BYTES) {
     for (const item of ready) await failPage(item.page,"This group of up to 50 images exceeds ImgDB's 95 MB bulk request limit. Reduce the image sizes before retrying.");
-    return {success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0};
+    return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0});
   }
 
   let response;
@@ -410,7 +419,7 @@ async function processBulkChapterPages(env, batchId, proxyBaseUrl) {
       await env.DB.prepare("UPDATE storage_uploads SET upload_state=CASE WHEN storage_file_id IS NULL THEN 'failed' ELSE 'uploaded' END,last_error=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(message.slice(0,900),item.storageId).run();
       await failPage(item.page,message,"bulk_response_unknown");
     }
-    return {success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0,unknown:true};
+    return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0,unknown:true});
   }
 
   const raw = await response.text();
@@ -422,7 +431,7 @@ async function processBulkChapterPages(env, batchId, proxyBaseUrl) {
       await env.DB.prepare("UPDATE storage_uploads SET upload_state=CASE WHEN storage_file_id IS NULL THEN 'failed' ELSE 'uploaded' END,last_error=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(message.slice(0,900),item.storageId).run();
       await failPage(item.page,message,"bulk_upload_failed");
     }
-    return {success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0,retryAfter:response.headers.get("retry-after")||null};
+    return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:0,retryAfter:response.headers.get("retry-after")||null});
   }
 
   const results = Array.isArray(payload.results)?payload.results:[];
@@ -483,7 +492,7 @@ async function processBulkChapterPages(env, batchId, proxyBaseUrl) {
     }));
   }
 
-  return {success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:uploadedCount};
+  return report({success:true,done:false,verified:verifiedCount,skipped:skippedCount,failed:failedCount,uploaded:uploadedCount});
 }
 
 async function serveImgdbMedia(request, env, pathname) {
