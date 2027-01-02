@@ -57,7 +57,14 @@ async function stream(res, upstream) {
 // Returns true when the request was a media route.
 export async function handleMedia(req, res) {
   const url = new URL(req.url, "http://x");
-  let match = url.pathname.match(/^\/(poster|banner)\/([A-Za-z0-9_-]{1,160})$/);
+  let match = url.pathname.match(/^\\/stored-page\\/([A-Za-z0-9_-]{1,160})$/);
+  if (match) {
+    const upstream = await fetch(`${IMGDB()}/i/${match[1]}`, { signal: AbortSignal.timeout(30_000) });
+    if (!upstream.ok) throw fail(upstream.status === 404 ? 404 : 502, "Stored page unavailable.");
+    await stream(res, upstream);
+    return true;
+  }
+  match = url.pathname.match(/^\/(poster|banner)\/([A-Za-z0-9_-]{1,160})$/);
   if (match) {
     const query = new URLSearchParams();
     for (const key of ["w", "h", "q", "f", "fit"]) if (url.searchParams.has(key)) query.set(key, url.searchParams.get(key));
