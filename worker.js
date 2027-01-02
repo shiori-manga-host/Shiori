@@ -902,16 +902,25 @@ async function handlePublicMangaList(request, env, url) {
 
 async function handlePublicManga(request, env, url) {
   if (request.method !== "GET") return fail("Method not allowed.", 405);
-  const match = url.pathname.match(/^\/api\/manga\/([^/]+)$/);
+  const match = url.pathname.match(/^\/api\/manga\/([^/]+)(?:\/([^/]+))?$/);
   if (!match) return fail("Manga not found.", 404);
-  let identifier;
-  try { identifier = decodeURIComponent(match[1]).trim(); }
-  catch { return fail("Invalid manga identifier.", 400); }
-  if (!identifier || identifier.length > 200) return fail("Invalid manga identifier.", 400);
+  let identifier, provider = null;
+  try {
+    provider = match[2] ? decodeURIComponent(match[1]).trim().toLowerCase() : null;
+    identifier = decodeURIComponent(match[2] || match[1]).trim();
+  } catch { return fail("Invalid manga identifier.", 400); }
+  if (!identifier || identifier.length > 200 || (provider && !/^[a-z0-9_-]{1,40}$/.test(provider))) return fail("Invalid manga identifier.", 400);
 
-  const manga = await env.DB.prepare(
-    "SELECT id,slug,title,alt_titles_json,description,manga_type,status,release_year,content_rating,authors_json,artists_json,genres_json,themes_json,serialization,original_language,country_of_origin,source_created_at,source_updated_at,metadata_json,visibility,created_at,updated_at FROM manga WHERE slug=? OR id=? LIMIT 1"
-  ).bind(identifier, identifier).first();
+  let manga;
+  if (provider) {
+    manga = await env.DB.prepare(
+      "SELECT m.id,m.slug,m.title,m.alt_titles_json,m.description,m.manga_type,m.status,m.release_year,m.content_rating,m.authors_json,m.artists_json,m.genres_json,m.themes_json,m.serialization,m.original_language,m.country_of_origin,m.source_created_at,m.source_updated_at,m.metadata_json,m.visibility,m.created_at,m.updated_at FROM manga_external_ids e JOIN manga m ON m.id=e.manga_id WHERE lower(e.provider)=? AND e.provider_id=? LIMIT 1"
+    ).bind(provider, identifier).first();
+  } else {
+    manga = await env.DB.prepare(
+      "SELECT id,slug,title,alt_titles_json,description,manga_type,status,release_year,content_rating,authors_json,artists_json,genres_json,themes_json,serialization,original_language,country_of_origin,source_created_at,source_updated_at,metadata_json,visibility,created_at,updated_at FROM manga WHERE slug=? OR id=? LIMIT 1"
+    ).bind(identifier, identifier).first();
+  }
   if (!manga) return fail("Manga not found.", 404);
 
   const [artworkResult, externalResult, chapterResult] = await Promise.all([
