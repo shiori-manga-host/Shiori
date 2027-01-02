@@ -57,7 +57,7 @@ async function stream(res, upstream) {
 // Returns true when the request was a media route.
 export async function handleMedia(req, res) {
   const url = new URL(req.url, "http://x");
-  let match = url.pathname.match(/^\\/stored-page\\/([A-Za-z0-9_-]{1,160})$/);
+  let match = url.pathname.match(/^\/stored-page\/([A-Za-z0-9_-]{1,160})$/);
   if (match) {
     const upstream = await fetch(`${IMGDB()}/i/${match[1]}`, { signal: AbortSignal.timeout(30_000) });
     if (!upstream.ok) throw fail(upstream.status === 404 ? 404 : 502, "Stored page unavailable.");
