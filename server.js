@@ -43,9 +43,6 @@ const env = {
   DB: new SQLiteD1Compat(database),
   ADMIN_TOKEN: process.env.ADMIN_TOKEN || "",
   IMGDB_API_KEY: process.env.IMGDB_API_KEY || "",
-  IMGDB_PROXY_BASE_URL: process.env.IMGDB_PROXY_BASE_URL || "",
-  MANGA_HOST_PROXY_BASE_URL: process.env.MANGA_HOST_PROXY_BASE_URL || "",
-  MANGA_HOST_SOURCE_KEY: process.env.MANGA_HOST_SOURCE_KEY || ""
 };
 
 function sendJson(res, status, data) {
