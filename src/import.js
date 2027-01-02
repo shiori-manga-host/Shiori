@@ -26,6 +26,12 @@ function statements(db) {
       VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(manga_id,source,chapter_id) DO UPDATE SET number=excluded.number,
       volume=excluded.volume, language=excluded.language, title=excluded.title, published_at=excluded.published_at,
       source_url=excluded.source_url, position=excluded.position`),
+    chapterPages: db.prepare(`INSERT INTO chapter_page (manga_id,source,chapter_id,page_index,source_url)
+      VALUES (?,?,?,?,?) ON CONFLICT(manga_id,source,chapter_id,page_index) DO UPDATE SET
+      source_url=excluded.source_url, imgdb_id=CASE WHEN chapter_page.source_url<>excluded.source_url THEN NULL ELSE chapter_page.imgdb_id END,
+      attempts=CASE WHEN chapter_page.source_url<>excluded.source_url THEN 0 ELSE chapter_page.attempts END,
+      next_try=CASE WHEN chapter_page.source_url<>excluded.source_url THEN 0 ELSE chapter_page.next_try END,
+      error=CASE WHEN chapter_page.source_url<>excluded.source_url THEN NULL ELSE chapter_page.error END`),
     image: db.prepare(`INSERT INTO image (manga_id,kind,source_url) VALUES (?,?,?) ON CONFLICT(manga_id,kind)
       DO UPDATE SET source_url=excluded.source_url, imgdb_id=NULL, attempts=0, next_try=0, error=NULL
       WHERE image.source_url <> excluded.source_url`),
@@ -53,8 +59,24 @@ function saveRow(q, row) {
   const keep = new Set(chapters.map(c => `${c.source}|${c.chapter_id}`));
   for (const old of q.chapterKeys.all(id))
     if (!keep.has(`${old.source}|${old.chapter_id}`)) q.removeChapter.run(id, old.source, old.chapter_id);
-  for (const c of assignPositions(chapters))
+  for (const c of assignPositions(chapters)) {
     q.chapter.run(id, c.source, c.chapter_id, c.number, c.volume, c.language, c.title, c.published_at, c.url, c.position);
+    const raw = JSON.parse(row.chapters_json || "[]").find(x => x.source === c.source && String(x.chapter_id) === c.chapter_id);
+    const pageValues = raw?.image_urls ?? raw?.page_urls ?? raw?.pages ?? raw?.images ?? [];
+    let pages = Array.isArray(pageValues) ? pageValues : [];
+    if (typeof pageValues === "string") {
+      try { const parsed = JSON.parse(pageValues); pages = Array.isArray(parsed) ? parsed : []; }
+      catch { pages = pageValues.split(/[|\\r\\n]+/).map(url => url.trim()).filter(Boolean); }
+    }
+    const normalized = pages.map((item, index) => {
+      const url = typeof item === "string" ? item : item && typeof item === "object"
+        ? (item.image_url || item.url || item.src || item.original_url) : null;
+      const n = item && typeof item === "object" ? Number(item.page_index ?? item.page ?? item.index ?? index) : index;
+      return { index: Number.isInteger(n) && n >= 0 ? n : index, url };
+    }).filter(p => typeof p.url === "string" && /^https:\\/\\//i.test(p.url) && !BANNED.test(p.url))
+      .sort((a, b) => a.index - b.index);
+    for (const page of normalized) q.chapterPages.run(id, c.source, c.chapter_id, page.index, page.url);
+  }
 
   for (const kind of ["poster", "banner"]) {
     const url = row[`${kind}_url`];
