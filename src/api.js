@@ -112,7 +112,8 @@ export function createHandler(db, importDir) {
           ELSE 'waiting' END state, COUNT(*) n FROM chapter_page GROUP BY source, state`).all(),
         images: db.prepare(`SELECT kind, CASE WHEN imgdb_id IS NOT NULL THEN 'done' WHEN attempts >= 5 THEN 'failed'
           ELSE 'waiting' END state, COUNT(*) n FROM image GROUP BY 1, 2`).all(),
-        recentErrors: db.prepare("SELECT manga_id, kind, error FROM image WHERE error IS NOT NULL LIMIT 10").all() });
+        recentErrors: db.prepare("SELECT manga_id, kind, error FROM image WHERE error IS NOT NULL LIMIT 10").all(),
+        recentChapterPageErrors: db.prepare("SELECT manga_id, source, chapter_id, page_index, error FROM chapter_page WHERE error IS NOT NULL ORDER BY next_try DESC LIMIT 20").all() });
       return true;
     }
     return false;
