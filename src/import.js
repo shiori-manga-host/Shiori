@@ -74,7 +74,7 @@ function saveRow(q, row) {
         ? (item.image_url || item.url || item.src || item.original_url) : null;
       const n = item && typeof item === "object" ? Number(item.page_index ?? item.page ?? item.index ?? index) : index;
       return { index: Number.isInteger(n) && n >= 0 ? n : index, url };
-    }).filter(p => typeof p.url === "string" && /^https:\/\//i.test(p.url) && !CHAPTER_PAGE_BANNED.test(p.url))
+    }).filter(p => typeof p.url === "string" && (/^https:\/\//i.test(p.url) || (process.env.ALLOW_HTTP_SOURCES && /^http:\/\//i.test(p.url))) && !CHAPTER_PAGE_BANNED.test(p.url))
       .sort((a, b) => a.index - b.index);
     for (const page of normalized) q.chapterPages.run(id, c.source, c.chapter_id, page.index, page.url);
   }
