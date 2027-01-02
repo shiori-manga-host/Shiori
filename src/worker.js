@@ -86,6 +86,26 @@ export async function uploadOne(db, job) {
   failed(`ImgDB HTTP ${res.status}: ${text}`, job.attempts + 1);
 }
 
+export async function uploadChapterPage(db, job) {
+  const key = [job.manga_id, job.source, job.chapter_id, job.page_index];
+  const failed = error => db.prepare(
+    "UPDATE chapter_page SET attempts=attempts+1, next_try=?, error=? WHERE manga_id=? AND source=? AND chapter_id=? AND page_index=?"
+  ).run(Date.now() + Math.min(6 * 60 * 60_000, Math.max(10 * 60_000, (job.attempts + 1) * 10 * 60_000)), String(error).slice(0, 300), ...key);
+  try {
+    const image = await download(job.source_url);
+    const res = await fetch(`${IMGDB()}/i`, { method: "POST", body: image.bytes, signal: AbortSignal.timeout(60_000),
+      headers: { authorization: `Bearer ${process.env.IMGDB_API_KEY}`, "content-type": image.type } });
+    if (res.status !== 201) throw new Error(`ImgDB HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const body = await res.json();
+    const id = new URL(body.url).pathname.split("/").pop();
+    db.prepare("UPDATE chapter_page SET imgdb_id=?, error=NULL WHERE manga_id=? AND source=? AND chapter_id=? AND page_index=?")
+      .run(id, ...key);
+  } catch (error) {
+    failed(error.message);
+    throw error;
+  }
+}
+
 export async function startWorkers(db) {
   (async () => {
     for (;;) {
@@ -97,7 +117,22 @@ export async function startWorkers(db) {
     }
   })();
 
-  if (!process.env.IMGDB_API_KEY) { state.images = "off: IMGDB_API_KEY is not set"; return; }
+  if (!process.env.IMGDB_API_KEY) { state.images = "off: IMGDB_API_KEY is not set"; state.chapterPages = state.images; return; }
+  (async () => {
+    const gap = 1000 / Math.max(0.1, Number(process.env.CHAPTER_PAGES_PER_SECOND || process.env.IMAGES_PER_SECOND || 2));
+    const nextPage = db.prepare(`SELECT * FROM chapter_page WHERE imgdb_id IS NULL AND attempts < 5 AND next_try <= ?
+      ORDER BY manga_id, source, chapter_id, page_index LIMIT 1`);
+    for (;;) {
+      try {
+        const job = nextPage.get(Date.now());
+        if (!job) { state.chapterPages = "idle"; await sleep(15_000); continue; }
+        state.chapterPages = "running";
+        const started = Date.now();
+        await uploadChapterPage(db, job);
+        await sleep(Math.max(0, gap - (Date.now() - started)));
+      } catch (error) { state.chapterPages = error.message; await sleep(5_000); }
+    }
+  })();
   const gap = 1000 / Number(process.env.IMAGES_PER_SECOND || 3);
   const next = db.prepare(`SELECT i.* FROM image i JOIN manga m ON m.id = i.manga_id
     WHERE i.imgdb_id IS NULL AND i.attempts < 5 AND i.next_try <= ?
