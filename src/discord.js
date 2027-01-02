@@ -218,10 +218,15 @@ export function startDiscordBot(db) {
   }
   (async () => {
     let gatewayUrl;
+    let commandsRegistered = false;
     const session = { id: null, resumeUrl: null, sequence: null };
     for (;;) {
       try {
-        await registerCommands(token, clientId);
+        if (!commandsRegistered) {
+          await registerCommands(token, clientId);
+          commandsRegistered = true;
+          console.log("[discord] Slash commands registered.");
+        }
         const response = await fetch(`${API}/gateway/bot`, {
           headers: { authorization: `Bot ${token}` },
           signal: AbortSignal.timeout(15_000),
