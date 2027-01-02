@@ -310,9 +310,26 @@ async function processBulkChapterPages(env, batchId, proxyBaseUrl) {
   let verifiedCount = 0, skippedCount = 0, failedCount = 0, uploadedCount = 0;
   const prepared = [];
   const failureReasons = new Map();
-  const report = result => {
+  const report = async result => {
     if (result.failed || result.unknown) {
-      console.error("[mangahost-imgdb-bulk] " + JSON.stringify({batchId,claimed:claimed.length,prepared:prepared.length,uploaded:result.uploaded||0,verified:result.verified||0,failed:result.failed||0,skipped:result.skipped||0,unknown:Boolean(result.unknown),failureReasons:[...failureReasons.entries()].map(([key,count])=>({reason:key,count})).slice(0,8)}));
+      await writeAppLog(env,{
+        level:"error",
+        method:"POST",
+        path:"/api/admin/catalogue/process-bulk",
+        statusCode:502,
+        message:"ImgDB chapter-page bulk processing failed",
+        details:{
+          batchId,
+          claimed:claimed.length,
+          prepared:prepared.length,
+          uploaded:result.uploaded||0,
+          verified:result.verified||0,
+          failed:result.failed||0,
+          skipped:result.skipped||0,
+          unknown:Boolean(result.unknown),
+          failureReasons:[...failureReasons.entries()].map(([key,count])=>({reason:key,count})).slice(0,8)
+        }
+      });
     }
     return result;
   };
