@@ -92,9 +92,9 @@ function errorsReply(db) {
   ).all();
   const lines = [];
   if (p.status === "failed" && p.error) lines.push(`**CSV import — ${p.file || "unknown file"}**\n${p.error}`);
-  if (workerState.verify !== "idle" && workerState.verify !== "running")
+  if (!["starting", "idle", "running"].includes(workerState.verify))
     lines.push(`**MangaDex verifier**\n${String(workerState.verify)}`);
-  if (workerState.images && workerState.images !== "idle" && workerState.images !== "running" &&
+  if (workerState.images && !["starting", "idle", "running"].includes(workerState.images) &&
       !String(workerState.images).startsWith("off:"))
     lines.push(`**ImgDB worker**\n${String(workerState.images)}`);
   for (const row of images) lines.push(
