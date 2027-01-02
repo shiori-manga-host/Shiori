@@ -114,7 +114,6 @@ async function fetchSourceImage(sourceUrl, env) {
     await response.body?.cancel();
     throw new Error("Mangahost-Proxy source bridge returned HTTP " + response.status + (detail ? ": " + detail : "."));
   }
-  const declaredType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
   const lengthHeader = response.headers.get("content-length");
   if (lengthHeader !== null) {
     const length = Number(lengthHeader);
@@ -143,9 +142,9 @@ async function fetchSourceImage(sourceUrl, env) {
   for (const chunk of chunks) { bytes.set(chunk,offset); offset += chunk.byteLength; }
   const mimeType = sniffImageType(bytes);
   if (!mimeType || !IMGDB_ALLOWED_TYPES.has(mimeType)) throw new Error("Source response is not a supported JPEG, PNG, WebP or AVIF image.");
-  if (declaredType && declaredType !== "application/octet-stream" && declaredType !== mimeType) {
-    throw new Error("Source image MIME type does not match its file signature.");
-  }
+  // The source server's Content-Type header is advisory and is sometimes wrong.
+  // Trust the detected signature above; unknown signatures (including HTML challenge pages)
+  // are still rejected, and only the explicitly supported image types can be uploaded.
   return {bytes,mimeType,finalUrl:sourceUrl};
 }
 
