@@ -87,20 +87,6 @@ function sniffImageType(bytes) {
       ["avif","avis","mif1","msf1"].includes(String.fromCharCode(...bytes.slice(8,12)))) return "image/avif";
   return "";
 }
-function mangahostProxyEndpoint(env, path) {
-  const raw = String(env.MANGA_HOST_PROXY_BASE_URL || "").trim();
-  if (!raw) throw new Error("MANGA_HOST_PROXY_BASE_URL is not configured.");
-  let base;
-  try { base = new URL(raw); } catch { throw new Error("MANGA_HOST_PROXY_BASE_URL must be a valid HTTPS origin."); }
-  if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash || (base.pathname && base.pathname !== "/")) {
-    throw new Error("MANGA_HOST_PROXY_BASE_URL must be an HTTPS origin without a path, query or credentials.");
-  }
-  if (path !== "/bridge/source-image" && !/^\/bridge\/imgdb\/[A-Za-z0-9_-]{1,160}$/.test(path)) {
-    throw new Error("Invalid Mangahost-Proxy endpoint.");
-  }
-  return base.origin + path;
-}
-
 async function fetchSourceImage(sourceUrl, env) {
   const source = validateSourceImageUrl(sourceUrl);
   const response = await fetch(source.href, {
@@ -159,13 +145,13 @@ function imgdbProxyPath(assetKind, fileId) {
   if (!segment || !validImgdbFileId(fileId)) throw new Error("Invalid image asset reference.");
   return "/" + segment + "/" + encodeURIComponent(fileId);
 }
-function imgdbProxyUrl(env, relativePath, fallbackOrigin = "") {
-  const raw = String(env.IMGDB_PROXY_BASE_URL || fallbackOrigin || "").trim();
-  if (!raw) throw new Error("IMGDB_PROXY_BASE_URL is not configured.");
+function imgdbProxyUrl(relativePath, requestOrigin = "") {
+  const raw = String(requestOrigin || "").trim();
+  if (!raw) throw new Error("The request origin is required to build a public media URL.");
   let base;
-  try { base = new URL(raw); } catch { throw new Error("IMGDB_PROXY_BASE_URL must be a valid HTTPS origin."); }
-  if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash || (base.pathname && base.pathname !== "/")) {
-    throw new Error("IMGDB_PROXY_BASE_URL must be an HTTPS origin without a path, query or credentials.");
+  try { base = new URL(raw); } catch { throw new Error("The request origin is invalid."); }
+  if ((base.protocol !== "https:" && base.protocol !== "http:") || base.username || base.password || base.search || base.hash || (base.pathname && base.pathname !== "/")) {
+    throw new Error("The request origin must be an HTTP(S) origin without a path, query or credentials.");
   }
   if (!/^\/(poster|banner|chapter|other)\/[A-Za-z0-9_-]{1,160}$/.test(relativePath)) throw new Error("Invalid stored image path.");
   return base.origin + relativePath;
@@ -249,7 +235,7 @@ async function uploadImgdbBytes(env, { assetKey, assetKind, bytes, mimeType, pro
     await env.DB.prepare(
       "UPDATE storage_uploads SET public_url = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
     ).bind(relativePath, prior.id).run();
-    return { success: true, alreadyVerified: true, transformed: priorReceipt.verificationMode === "imgdb-receipt-matched-transformed", verificationMode: priorReceipt.verificationMode || "sha256-exact", assetKey, fileId: prior.storage_file_id, url: imgdbProxyUrl(env, relativePath, proxyBaseUrl), path: relativePath, mimeType: prior.mime_type, byteSize: prior.byte_size, sourceByteSize: priorReceipt.sourceSize || prior.byte_size };
+    return { success: true, alreadyVerified: true, transformed: priorReceipt.verificationMode === "imgdb-receipt-matched-transformed", verificationMode: priorReceipt.verificationMode || "sha256-exact", assetKey, fileId: prior.storage_file_id, url: imgdbProxyUrl(relativePath, proxyBaseUrl), path: relativePath, mimeType: prior.mime_type, byteSize: prior.byte_size, sourceByteSize: priorReceipt.sourceSize || prior.byte_size };
   }
   if (prior?.storage_file_id) {
     if (prior.source_checksum_sha256 !== checksum) throw new Error("This asset key already points to a different image. Use a new asset key; the previous ImgDB object was not overwritten.");
@@ -260,7 +246,7 @@ async function uploadImgdbBytes(env, { assetKey, assetKind, bytes, mimeType, pro
     await env.DB.prepare(
       "UPDATE storage_uploads SET public_url = ?, receipt_json = ?, upload_state = 'verified', verified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), last_error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
     ).bind(relativePath, JSON.stringify(receipt), prior.id).run();
-    return { success: true, alreadyVerified: true, transformed: check.transformed, verificationMode: receipt.verificationMode, assetKey, fileId: prior.storage_file_id, url: imgdbProxyUrl(env, relativePath, proxyBaseUrl), path: relativePath, mimeType: check.mimeType, byteSize: check.byteSize, sourceByteSize: bytes.byteLength };
+    return { success: true, alreadyVerified: true, transformed: check.transformed, verificationMode: receipt.verificationMode, assetKey, fileId: prior.storage_file_id, url: imgdbProxyUrl(relativePath, proxyBaseUrl), path: relativePath, mimeType: check.mimeType, byteSize: check.byteSize, sourceByteSize: bytes.byteLength };
   }
 
   await env.DB.prepare(
@@ -296,7 +282,7 @@ async function uploadImgdbBytes(env, { assetKey, assetKind, bytes, mimeType, pro
     await env.DB.prepare(
       "UPDATE storage_uploads SET upload_state = 'verified', receipt_json = ?, verified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), last_error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
     ).bind(JSON.stringify(verifiedReceipt), id).run();
-    return { success: true, alreadyVerified: false, transformed: verified.transformed, verificationMode, assetKey, fileId, url: imgdbProxyUrl(env, relativePath, proxyBaseUrl), path: relativePath, mimeType: verified.mimeType, byteSize: verified.byteSize, sourceByteSize: bytes.byteLength, checksum: verified.checksum };
+    return { success: true, alreadyVerified: false, transformed: verified.transformed, verificationMode, assetKey, fileId, url: imgdbProxyUrl(relativePath, proxyBaseUrl), path: relativePath, mimeType: verified.mimeType, byteSize: verified.byteSize, sourceByteSize: bytes.byteLength, checksum: verified.checksum };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Image upload failed.";
     const safeMessage = message.replace(/https?:\/\/[^\s"'<>]*imgdb\.xyz[^\s"'<>]*/gi, "[upstream storage]").replace(/imgdb\.xyz/gi, "upstream storage");
@@ -505,10 +491,9 @@ async function serveImgdbMedia(request, env, pathname) {
     if (cached) return request.method === "HEAD" ? new Response(null, { status: cached.status, headers: cached.headers }) : cached;
   }
 
-  const bridgeUrl = mangahostProxyEndpoint(env, "/bridge/imgdb/" + encodeURIComponent(fileId));
-  const upstream = await fetch(bridgeUrl, {
+  const upstream = await fetch(imgdbOriginUrl(fileId), {
     method: "GET",
-    headers: { "x-imgdb-api-key": env.IMGDB_API_KEY, "accept": "image/*" },
+    headers: { "authorization": "Bearer " + env.IMGDB_API_KEY, "accept": "image/*" },
     redirect: "manual",
     signal: AbortSignal.timeout(25000)
   });
@@ -692,7 +677,7 @@ async function handleAdmin(request, env, url) {
       await env.DB.prepare(
         "UPDATE storage_uploads SET public_url = ?, receipt_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
       ).bind(relativePath, JSON.stringify({id:prior.storage_file_id,contentType:prior.mime_type || "application/octet-stream",size:prior.byte_size || 0}), prior.id).run();
-      return json({success:true,alreadyVerified:true,assetKey,fileId:prior.storage_file_id,url:imgdbProxyUrl(env,relativePath,url.origin),path:relativePath,mimeType:prior.mime_type,byteSize:prior.byte_size});
+      return json({success:true,alreadyVerified:true,assetKey,fileId:prior.storage_file_id,url:imgdbProxyUrl(relativePath,url.origin),path:relativePath,mimeType:prior.mime_type,byteSize:prior.byte_size});
     }
     const rowId = "imgdb_" + (await sha256Hex(new TextEncoder().encode(assetKey))).slice(0,48);
     await env.DB.prepare(
@@ -726,7 +711,7 @@ async function handleAdmin(request, env, url) {
     const uploads = (result.results || []).map(row => ({
       ...row,
       verification_mode: (() => { try { return JSON.parse(row.receipt_json || "{}").verificationMode || null; } catch { return null; } })(),
-      url: row.public_url ? imgdbProxyUrl(env, row.public_url, url.origin) : null
+      url: row.public_url ? imgdbProxyUrl(row.public_url, url.origin) : null
     }));
     return json({ success: true, uploads });
   }
@@ -1086,7 +1071,7 @@ async function handlePublicManga(request, env, url) {
 
 async function routeRequest(request,env,url) {
     if (url.pathname === "/api/health") {
-      return json({ success: true, service: "manga-host", status: "online", version: "0.1.0", proxyBaseConfigured: Boolean(env.IMGDB_PROXY_BASE_URL) });
+      return json({ success: true, service: "manga-host", status: "online", version: "0.1.0", publicMediaBase: "request-origin" });
     }
 
     if (url.pathname.startsWith("/api/manga/")) {
