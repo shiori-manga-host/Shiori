@@ -1,14 +1,17 @@
 {
-  "name": "manga-host",
+  "name": "manga-api",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js",
-    "typecheck": "node --check worker.js && node --check server.js && node --check lib/sqlite-d1.js"
+    "start": "node src/server.js",
+    "media": "node src/media.js",
+    "test": "node test/test.js"
   },
   "dependencies": {
-    "better-sqlite3": "^12.6.2"
+    "csv-parse": "7.0.3"
   }
 }

@@ -1,63 +1,54 @@
-# Manga-Host
+# Manga API
 
-Private manga catalogue and ImgDB ingestion dashboard.
+A backend that imports your catalogue CSV by itself. No web page has to stay open.
 
-## Coolify deployment
+## Move it to the VPS
 
-1. Create an application from this GitHub repository and select branch `main`.
-2. Use the repository Dockerfile.
-3. Expose container port `3000`.
-4. Attach a persistent volume mounted at `/data`. It must survive container replacement and redeployment.
-5. Configure the environment variables in `.env.example`.
-6. Deploy and verify `/healthz`.
+1. Push this folder to your GitHub repo (replace the old files).
+2. In Coolify: Dockerfile build, port 3000, persistent volume mounted at `/data`.
+   The old app's database is not reused; this one is `/data/manga.sqlite`.
+3. Set `ADMIN_TOKEN` and `IMGDB_API_KEY` (see `.env.example`).
+4. Ask the ImgDB admin what your storage quota is.
+5. Copy `manga_PASSED.csv` into the volume's `import` folder:
 
-The database is created automatically at `/data/manga-host.sqlite` on first startup. Do not mount a volume over `/app`.
+       scp manga_PASSED.csv root@YOUR_VPS_IP:/tmp/
+       ssh root@YOUR_VPS_IP
+       docker cp /tmp/manga_PASSED.csv CONTAINER_NAME:/data/import/
 
-### Public API and media gateway
+   (`docker ps` shows the container name.)
 
-The app domain is the single public base URL for manga data and stored media:
+That's all. About a minute later it starts:
 
-- `GET /api/manga/:slug`: manga metadata, artwork, external IDs, chapters and page URLs.
-- `GET /poster/:id`: verified poster image.
-- `GET /banner/:id`: verified banner image.
-- `GET /chapter/:id`: verified chapter page image.
-- `GET /other/:id`: other stored image.
+1. Loads titles and chapters into the database.
+2. Asks MangaDex which manga each chapter belongs to. Wrong ones are hidden.
+3. Copies posters and banners to ImgDB, most popular first.
 
-Public image URLs returned by the API use the current app request origin (or `PUBLIC_URL` when configured). ImgDB credentials remain server-side; no separate Mangahost-Proxy or media-base environment variable is required.
+Restarts are safe: it carries on where it stopped.
 
-### Environment
+Check progress:
 
-Required:
-- `ADMIN_TOKEN`: long random admin dashboard token.
-- `IMGDB_API_KEY`: server-side ImgDB API key.
+    curl -H "Authorization: Bearer YOUR_ADMIN_TOKEN" https://your-api/admin/status
 
-Optional:
-- `DATABASE_PATH`: defaults to `/data/manga-host.sqlite`.
-- `PUBLIC_URL`: public HTTPS origin used behind the reverse proxy.
+Try about 20 titles in the app before you announce it.
 
-Never commit real secrets.
+## API
 
-## Local development
+- `GET /api/manga?q=&type=&status=&genre=&page=&limit=`
+- `GET /api/manga/:slug?lang=en` : details, plus chapters in reading order.
+  `releases` are the different uploads of one chapter. Use one with a `pagesUrl`.
+  `missingChapters` lists gaps, so show them instead of jumping from 3 to 5.
+- `GET /chapter/:chapterId` : list of page image URLs (always fresh)
+- `GET /chapter/:chapterId/:page`, `/poster/:id`, `/banner/:id` : images
 
-Requires Node.js 22+.
+## Separate media domain
 
-```bash
-npm install
-mkdir -p data
-DATABASE_PATH=./data/manga-host.sqlite npm run dev
-```
+The proxy needs no database. Deploy the same repo again with the start command
+`node src/media.js`, point your media domain at it, and set `MEDIA_URL` on the API
+to that domain. No domain is stored in the database or the code.
 
-Open `http://localhost:3000`.
+## Chapter pages
 
-## Health checks
-
-- `GET /healthz`: Node process and SQLite quick-check.
-- `GET /api/health`: application status.
-
-## Database
-
-`migrations/0001_initial.sql` recreates the 17 existing D1 tables and their explicit indexes. Existing records are intentionally not copied. A clean SQLite database is initialized automatically at startup.
-
-SQLite runs in WAL mode with foreign keys enabled and a busy timeout. ImgDB continues to store image bytes; SQLite stores catalogue metadata, source URLs, mappings and upload receipts.
-
-Cloudflare Workers and D1 are not runtime dependencies on this branch.
+Pages are not copied to ImgDB. The proxy fetches them from MangaDex when someone reads.
+MangaDex's terms require crediting MangaDex and the scanlation group (`group` in the API),
+no ads or paid access, and they only allow lawful services. Make sure you have the right
+to show what you publish. Chapters from other sources are listed without pages.
